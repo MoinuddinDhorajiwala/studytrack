@@ -330,4 +330,13 @@ def public_profile(user_id):
     <div class="card"><h2>Recent activity</h2>{% if entries %}<table><tr><th>ACTIVITY</th><th>DATE</th><th class="right">TIME</th></tr>
     {% for e in entries %}<tr><td><b>{{ e.activity }}</b>{% if e.notes %}<div class="muted">{{ e.notes }}</div>{% endif %}</td><td>{{ e.study_date.strftime('%d %b') }}</td><td class="right">{{ fmt(e.minutes) }}</td></tr>{% endfor %}</table>{% else %}<div class="empty">No activity logged yet.</div>{% endif %}</div>
     """
-    return page(user.username, body, user=user
+    return page(
+        user.username,
+        body,
+        user=user,
+        week=week,
+        month=month,
+        total=total,
+        entries=entries,
+        fmt=fmt_minutes
+        )
