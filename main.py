@@ -229,7 +229,21 @@ def dashboard():
       <div class="card"><h2>Log your time</h2>
         <form method="post" action="{{ url_for('add_entry') }}">
           <div class="field"><label>What did you work on?</label><input name="activity" placeholder="e.g. LeetCode, GATE, project" maxlength="60" required></div>
-          <div class="field"><label>Duration (minutes)</label><input name="minutes" type="number" min="1" max="1440" placeholder="90" required></div>
+          <div class="field">
+    <label>Duration</label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div>
+            <input name="hours" type="number" min="0" max="24"
+                   value="0" placeholder="Hours" required>
+            <small class="muted">Hours</small>
+        </div>
+        <div>
+            <input name="minutes" type="number" min="0" max="59"
+                   value="0" placeholder="Minutes" required>
+            <small class="muted">Minutes</small>
+        </div>
+    </div>
+</div>
           <div class="field"><label>Date</label><input name="study_date" type="date" value="{{ today.isoformat() }}" required></div>
           <div class="field"><label>Notes (optional)</label><textarea name="notes" maxlength="250" placeholder="What did you accomplish?"></textarea></div>
           <button style="width:100%">+ Add activity</button>
@@ -256,17 +270,46 @@ def dashboard():
 @login_required
 def add_entry():
     activity = request.form.get("activity", "").strip()
+
     try:
-        minutes = int(request.form.get("minutes", "0"))
-        study_date = date.fromisoformat(request.form.get("study_date", date.today().isoformat()))
+        hours = int(request.form.get("hours", "0"))
+        mins = int(request.form.get("minutes", "0"))
+
+        total_minutes = (hours * 60) + mins
+
+        study_date = date.fromisoformat(
+            request.form.get("study_date", date.today().isoformat())
+        )
+
     except (ValueError, TypeError):
-        flash("Please enter a valid duration and date."); return redirect(url_for("dashboard"))
-    if not activity or minutes < 1 or minutes > 1440:
-        flash("Please enter an activity and a duration from 1 to 1440 minutes.")
+        flash("Please enter a valid duration and date.")
+        return redirect(url_for("dashboard"))
+
+    if (
+        not activity
+        or hours < 0
+        or hours > 24
+        or mins < 0
+        or mins > 59
+        or total_minutes < 1
+        or total_minutes > 1440
+    ):
+        flash("Please enter a valid duration between 1 minute and 24 hours.")
+
     else:
-        db.session.add(Entry(user_id=current_user().id, activity=activity, minutes=minutes,
-                             study_date=study_date, notes=request.form.get("notes", "").strip()))
-        db.session.commit(); flash("Activity added.")
+        db.session.add(
+            Entry(
+                user_id=current_user().id,
+                activity=activity,
+                minutes=total_minutes,
+                study_date=study_date,
+                notes=request.form.get("notes", "").strip()
+            )
+        )
+
+        db.session.commit()
+        flash("Activity added.")
+
     return redirect(url_for("dashboard"))
 
 
