@@ -340,3 +340,49 @@ def public_profile(user_id):
         entries=entries,
         fmt=fmt_minutes
         )
+
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    me = current_user()
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+
+        if len(username) < 3 or len(username) > 30:
+            flash("Username must be 3–30 characters.")
+
+        elif User.query.filter(
+            User.id != me.id,
+            func.lower(User.username) == username.lower()
+        ).first():
+            flash("That username is already taken.")
+
+        else:
+            me.username = username
+            db.session.commit()
+            flash("Username updated.")
+            return redirect(url_for("settings"))
+
+    body = """
+    <h1>Account settings</h1>
+    <p class="sub">Change how your name appears to the community.</p>
+
+    <div class="card">
+        <form method="post">
+            <div class="field">
+                <label>Username</label>
+                <input name="username"
+                       value="{{ me.username }}"
+                       minlength="3"
+                       maxlength="30"
+                       required>
+            </div>
+            <button>Save username</button>
+        </form>
+    </div>
+    """
+
+    return page("Settings", body, me=me)
+
