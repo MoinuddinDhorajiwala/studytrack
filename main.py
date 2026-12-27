@@ -125,15 +125,33 @@ function toggleTheme(){const d=document.documentElement;const t=d.dataset.theme=
 
 
 def page(title, body, **context):
+    # Shared template helper: every page that displays durations gets this formatter.
+    context.setdefault("fmt", fmt_minutes)
     return render_template_string(BASE, title=title, body=render_template_string(body, **context),
                                   me=current_user())
 
 
 @app.route("/")
 def home():
-    if not current_user():
-        return redirect(url_for("login"))
-    return redirect(url_for("dashboard"))
+    if current_user():
+        return redirect(url_for("dashboard"))
+    body = """
+    <section style="max-width:760px;margin:9vh auto 0;text-align:center;padding:20px 8px">
+      <div class="pill" style="margin-bottom:18px">YOUR STUDY JOURNEY, IN ONE PLACE</div>
+      <h1 style="font-size:clamp(38px,7vw,64px);line-height:1.05;letter-spacing:-2px">Make every study<br><span style="color:var(--accent)">session count.</span></h1>
+      <p class="sub" style="font-size:17px;max-width:570px;margin:20px auto 28px">Track your study time, build consistent habits, and see how you compare with the StudyTrack community.</p>
+      <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
+        <a class="btn" href="{{ url_for('signup') }}">Get started</a>
+        <a class="btn ghost" href="{{ url_for('login') }}">Log in</a>
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));text-align:left;margin-top:58px">
+        <div class="card"><div class="metric">01</div><b>Log your sessions</b><p class="muted">Record what you studied and how long you spent.</p></div>
+        <div class="card"><div class="metric">02</div><b>See your progress</b><p class="muted">Review daily, weekly, and monthly study totals.</p></div>
+        <div class="card"><div class="metric">03</div><b>Stay motivated</b><p class="muted">Compare weekly progress on the community leaderboard.</p></div>
+      </div>
+    </section>
+    """
+    return page("Track your study time", body)
 
 
 @app.route("/signup", methods=["GET", "POST"])
@@ -189,6 +207,130 @@ def logout():
 @login_required
 def dashboard():
     me = current_user()
+    today = date.today()
+    ws = week_start(today)
+    month_start = today.replace(day=1)
+    today_total = minutes_for(me.id, today, today)
+    week_total = minutes_for(me.id, ws, today)
+    month_total = minutes_for(me.id, month_start, today)
+    active_days = db.session.query(func.count(func.distinct(Entry.study_date))).filter(
+        Entry.user_id == me.id, Entry.study_date >= ws, Entry.study_date <= today).scalar() or 0
+    entries = Entry.query.filter_by(user_id=me.id).order_by(Entry.study_date.desc(), Entry.created_at.desc()).limit(12).all()
+    week_avg = week_total / 7
+    body = """
+    <h1>Hey, {{ me.username }} 👋</h1><p class="sub">A little progress every day adds up.</p>
+    <div class="grid">
+      <div class="card"><div class="muted">Today</div><div class="metric">{{ fmt(today_total) }}</div></div>
+      <div class="card"><div class="muted">This week</div><div class="metric">{{ fmt(week_total) }}</div></div>
+      <div class="card"><div class="muted">This month</div><div class="metric">{{ fmt(month_total) }}</div></div>
+      <div class="card"><div class="muted">Active days · week</div><div class="metric">{{ active_days }}/7</div></div>
+    </div>
+    <div class="layout">
+      <div class="card"><h2>Log your time</h2>
+        <form method="post" action="{{ url_for('add_entry') }}">
+          <div class="field"><label>What did you work on?</label><input name="activity" placeholder="e.g. LeetCode, GATE, project" maxlength="60" required></div>
+          <div class="field"><label>Duration (minutes)</label><input name="minutes" type="number" min="1" max="1440" placeholder="90" required></div>
+          <div class="field"><label>Date</label><input name="study_date" type="date" value="{{ today.isoformat() }}" required></div>
+          <div class="field"><label>Notes (optional)</label><textarea name="notes" maxlength="250" placeholder="What did you accomplish?"></textarea></div>
+          <button style="width:100%">+ Add activity</button>
+        </form>
+      </div>
+      <div class="card"><h2>Your weekly average</h2><div class="metric">{{ fmt(week_avg) }}</div><p class="muted">Average per calendar day, including days with zero hours.</p>
+        <div class="sectionhead"><h2 style="margin:0">Quick links</h2></div>
+        <p><a class="btn ghost" href="{{ url_for('leaderboard') }}">View community leaderboard →</a></p>
+        <p><a class="btn ghost" href="{{ url_for('settings') }}">Account settings →</a></p>
+      </div>
+    </div>
+    <div class="sectionhead"><h2>Recent activity</h2><a class="muted" href="{{ url_for('history') }}">View all →</a></div>
+    <div class="card">
+    {% if entries %}<table><tr><th>ACTIVITY</th><th>DATE</th><th class="right">TIME</th><th></th></tr>
+    {% for e in entries %}<tr><td><b>{{ e.activity }}</b>{% if e.notes %}<div class="muted">{{ e.notes }}</div>{% endif %}</td><td>{{ e.study_date.strftime('%d %b') }}</td><td class="right">{{ fmt(e.minutes) }}</td><td class="right"><form class="inline" method="post" action="{{ url_for('delete_entry', entry_id=e.id) }}"><button class="danger" title="Delete">×</button></form></td></tr>{% endfor %}</table>
+    {% else %}<div class="empty">No activity logged yet. Add your first session above.</div>{% endif %}
+    </div>
+    """
+    return page("Dashboard", body, me=me, today=today, today_total=today_total, week_total=week_total,
+                month_total=month_total, active_days=active_days, week_avg=week_avg, entries=entries, fmt=fmt_minutes)
+
+
+@app.route("/entry", methods=["POST"])
+@login_required
+def add_entry():
+    activity = request.form.get("activity", "").strip()
+    try:
+        minutes = int(request.form.get("minutes", "0"))
+        study_date = date.fromisoformat(request.form.get("study_date", date.today().isoformat()))
+    except (ValueError, TypeError):
+        flash("Please enter a valid duration and date."); return redirect(url_for("dashboard"))
+    if not activity or minutes < 1 or minutes > 1440:
+        flash("Please enter an activity and a duration from 1 to 1440 minutes.")
+    else:
+        db.session.add(Entry(user_id=current_user().id, activity=activity, minutes=minutes,
+                             study_date=study_date, notes=request.form.get("notes", "").strip()))
+        db.session.commit(); flash("Activity added.")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/entry/<int:entry_id>/delete", methods=["POST"])
+@login_required
+def delete_entry(entry_id):
+    entry = Entry.query.filter_by(id=entry_id, user_id=current_user().id).first_or_404()
+    db.session.delete(entry); db.session.commit(); flash("Activity deleted.")
+    return redirect(request.referrer or url_for("dashboard"))
+
+
+@app.route("/history")
+@login_required
+def history():
+    entries = Entry.query.filter_by(user_id=current_user().id).order_by(Entry.study_date.desc(), Entry.created_at.desc()).all()
+    body = """
+    <h1>Your history</h1><p class="sub">Every session you've logged.</p><div class="card">
+    {% if entries %}<table><tr><th>ACTIVITY</th><th>DATE</th><th class="right">DURATION</th><th></th></tr>
+    {% for e in entries %}<tr><td><b>{{ e.activity }}</b>{% if e.notes %}<div class="muted">{{ e.notes }}</div>{% endif %}</td><td>{{ e.study_date.strftime('%d %b %Y') }}</td><td class="right">{{ fmt(e.minutes) }}</td><td class="right"><form class="inline" method="post" action="{{ url_for('delete_entry', entry_id=e.id) }}"><button class="danger">×</button></form></td></tr>{% endfor %}</table>
+    {% else %}<div class="empty">No sessions yet.</div>{% endif %}</div>
+    """
+    return page("History", body, entries=entries, fmt=fmt_minutes)
+
+
+@app.route("/leaderboard")
+@login_required
+def leaderboard():
+    today = date.today(); ws = week_start(today)
+    users = User.query.order_by(User.username.asc()).all()
+    rows = []
+    for user in users:
+        total = minutes_for(user.id, ws, today)
+        rows.append({"user": user, "total": total, "average": total / 7})
+    rows.sort(key=lambda x: (-x["total"], x["user"].username.lower()))
+    body = """
+    <h1>Community leaderboard</h1><p class="sub">Everyone on StudyTrack. Weekly totals reset every Monday.</p>
+    <div class="card"><table><tr><th>#</th><th>USER</th><th class="right">WEEKLY TOTAL</th><th class="right">DAILY AVG.</th></tr>
+    {% for row in rows %}<tr><td class="rank">{{ loop.index }}</td><td><a class="userlink" href="{{ url_for('public_profile', user_id=row.user.id) }}">{{ row.user.username }}</a>{% if row.user.id == me.id %} <span class="pill">You</span>{% endif %}</td><td class="right"><b>{{ fmt(row.total) }}</b></td><td class="right">{{ fmt(row.average) }}</td></tr>{% endfor %}
+    </table></div>
+    """
+    return page("Leaderboard", body, rows=rows, me=current_user(), fmt=fmt_minutes)
+
+
+@app.route("/user/<int:user_id>")
+@login_required
+def public_profile(user_id):
+    user = db.session.get(User, user_id)
+    if not user: abort(404)
+    today = date.today(); ws = week_start(today); ms = today.replace(day=1)
+    week = minutes_for(user.id, ws, today)
+    month = minutes_for(user.id, ms, today)
+    total = db.session.query(func.coalesce(func.sum(Entry.minutes), 0)).filter_by(user_id=user.id).scalar() or 0
+    entries = Entry.query.filter_by(user_id=user.id).order_by(Entry.study_date.desc(), Entry.created_at.desc()).limit(15).all()
+    body = """
+    <p class="muted"><a href="{{ url_for('leaderboard') }}">← Community leaderboard</a></p>
+    <h1>{{ user.username }}</h1><p class="sub">Public study dashboard</p>
+    <div class="grid"><div class="card"><div class="muted">This week</div><div class="metric">{{ fmt(week) }}</div></div>
+    <div class="card"><div class="muted">Weekly daily avg.</div><div class="metric">{{ fmt(week / 7) }}</div></div>
+    <div class="card"><div class="muted">This month</div><div class="metric">{{ fmt(month) }}</div></div>
+    <div class="card"><div class="muted">All-time total</div><div class="metric">{{ fmt(total) }}</div></div></div>
+    <div class="card"><h2>Recent activity</h2>{% if entries %}<table><tr><th>ACTIVITY</th><th>DATE</th><th class="right">TIME</th></tr>
+    {% for e in entries %}<tr><td><b>{{ e.activity }}</b>{% if e.notes %}<div class="muted">{{ e.notes }}</div>{% endif %}</td><td>{{ e.study_date.strftime('%d %b') }}</td><td class="right">{{ fmt(e.minutes) }}</td></tr>{% endfor %}</table>{% else %}<div class="empty">No activity logged yet.</div>{% endif %}</div>
+    """
+    return page(user.username, body, user=userr()
     today = date.today()
     ws = week_start(today)
     month_start = today.replace(day=1)
